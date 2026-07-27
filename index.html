@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Yutnori (윷놀이) - Web Game</title>
+    <style>
+        :root {
+            --p1-color: #e74c3c;
+            --p2-color: #3498db;
+            --bg-color: #faf8f5;
+            --board-color: #dcdde1;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg-color);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            gap: 30px;
+        }
+        #game-container {
+            display: flex;
+            gap: 30px;
+            background: white;
+            padding: 20px;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+        }
+        canvas {
+            background: #fdfdfc;
+            border-radius: 10px;
+            box-shadow: inset 0 0 20px rgba(0,0,0,0.05);
+            cursor: default;
+        }
+        #controls {
+            width: 300px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        h2 { margin: 0; padding-bottom: 10px; border-bottom: 2px solid #eee; }
+        .p1-turn { color: var(--p1-color); }
+        .p2-turn { color: var(--p2-color); }
+        
+        /* Yut Sticks Visuals */
+        #sticks-container {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            height: 120px;
+            margin: 10px 0;
+        }
+        .stick {
+            width: 40px;
+            height: 100%;
+            background: #d4a373;
+            border-radius: 20px;
+            transition: transform 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            position: relative;
+            box-shadow: 2px 4px 8px rgba(0,0,0,0.2);
+            border: 2px solid #a67c52;
+        }
+        .stick.flat {
+            background: #fae1c5;
+            border-color: #d4a373;
+        }
+        .stick.marked.flat::after {
+            content: 'X';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #e74c3c;
+            font-weight: bold;
+            font-size: 20px;
+        }
+
+        /* Roll Button & Badges */
+        #btn-roll {
+            padding: 15px;
+            font-size: 18px;
+            font-weight: bold;
+            background: #2ecc71;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        #btn-roll:hover:not(:disabled) { background: #27ae60; }
+        #btn-roll:disabled { background: #bdc3c7; cursor: not-allowed; }
+
+        #rolls-pool {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        .roll-badge {
+            padding: 8px 15px;
+            background: #eee;
+            border-radius: 20px;
+            font-weight: bold;
+            cursor: pointer;
+            border: 2px solid transparent;
+            user-select: none;
+        }
+        .roll-badge.selected {
+            border-color: #2c3e50;
+            background: #f1c40f;
+            color: #2c3e50;
+        }
+
+        /* Info boxes */
+        .info-box {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 8px;
+            font-size: 14px;
+        }
+        .score-board {
+            display: flex;
+            justify-content: space-between;
+            font-weight: bold;
+            margin-top: auto;
+        }
+        .p1-score { color: var(--p1-color); }
+        .p2-score { color: var(--p2-color); }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <!-- Board rendering area -->
+    <canvas id="board" width="600" height="600"></canvas>
+
+    <!-- Game Controls & Info -->
+    <div id="controls">
+        <h2 id="turn-title" class="p1-turn">Player 1's Turn</h2>
+        
+        <div id="sticks-container">
+            <div class="stick marked" id="stick-0"></div>
+            <div class="stick" id="stick-1"></div>
+            <div class="stick" id="stick-2"></div>
+            <div class="stick" id="stick-3"></div>
+        </div>
+
+        <button id="btn-roll">Roll Yut</button>
+
+        <div>
+            <strong>Available Rolls:</strong>
+            <div id="rolls-pool"></div>
+            <small style="color: #666; display: block; margin-top: 5px;">
+                (Select a roll, then click your token on the board to move)
+            </small>
+        </div>
+
+        <div class="info-box">
+            <strong>Move Guide:</strong><br>
+            Do (1), Gae (2), Geol (3)<br>
+            Yut (4) & Mo (5) = Extra Roll!<br>
+            Back-Do (-1) = Move Back 1<br>
+            <em>Catch opponent = Extra Roll!</em>
+        </div>
+
+        <div class="score-board info-box">
+            <div class="p1-score">P1 Exited: <span id="p1-out">0</span>/4</div>
+            <div class="p2-score">P2 Exited: <span id="p2-out">0</span>/4</div>
+        </div>
+    </div>
+</div>
+
+<script>
+    /** --- 1. GAME BOARD TOPOLOGY & LOGIC --- */
+    // Node coordinates (600x600 canvas)
+    // Board padding: 100px. Size: 400x400. Center: 300x300
+    const nodes = {};
+    
+    // Outer Square (0 is Bottom Right, moving CCW)
+    for(let i=0; i<=4; i++) nodes[i] = { x: 500, y: 500 - i*80 };         // Right edge
+    for(let i=1; i<=5; i++) nodes[4+i] = { x: 500 - i*80, y: 100 };       // Top edge
+    for(let i=1; i<=5; i++) nodes[9+i] = { x: 100, y: 100 + i*80 };       // Left edge
+    for(let i=1; i<=4; i++) nodes[14+i] = { x: 100 + i*80, y: 500 };      // Bottom edge
+    
+    // Diagonals (TR to Center, Center to BL)
+    nodes[20] = { x: 500 - 66.67, y: 100 + 66.67 };
+    nodes[21] = { x: 500 - 133.33, y: 100 + 133.33 };
+    nodes[22] = { x: 300, y: 300 }; // Center (arriving from TR)
+    nodes[23] = { x: 300 - 66.67, y: 300 + 66.67 };
+    nodes[24] = { x: 300 - 133.33, y: 300 + 133.33 };
+    
+    // Diagonals (TL to Center, Center to BR)
+    nodes[25] = { x: 100 + 66.67, y: 100 + 66.67 };
+    nodes[26] = { x: 100 + 133.33, y: 100 + 133.33 };
+    nodes[29] = { x: 300, y: 300 }; // Center (arriving from TL - same visual spot)
+    nodes[27] = { x: 300 + 66.67, y: 300 + 66.67 };
+    nodes[28] = { x: 300 + 133.33, y: 300 + 133.33 };
+
+    // Standard progression mapping
+    const nextMap = {
+        0:1, 1:2, 2:3, 3:4, 4:5,
+        5:6, 6:7, 7:8, 8:9, 9:10,
+        10:11, 11:12, 12:13, 13:14, 14:15,
+        15:16, 16:17, 17:18, 18:19, 19:99, // 99 is Off-Board (Score)
+        20:21, 21:22, 22:23, 23:24, 24:15,
+        25:26, 26:29, 29:27, 27:28, 28:99
+    };
+
+    // Shortcuts triggered ONLY if turn starts exactly on these corner nodes
+    const shortcutMap = {
+        5: 20,   // Top Right -> Diagonal
+        10: 25,  // Top Left -> Diagonal
+        22: 27,  // Center (from TR) -> Diagonal down to BR
+        29: 27   // Center (from TL) -> Diagonal down to BR
+    };
+
+    // Backward map for "Back-Do"
+    const backMap = {
+        0:19, 1:0, 2:1, 3:2, 4:3, 5:4,
+        6:5, 7:6, 8:7, 9:8, 10:9,
+        11:10, 12:11, 13:12, 14:13, 15:14,
+        16:15, 17:16, 18:17, 19:18,
+        20:5, 21:20, 22:21, 23:22, 24:23,
+        25:10, 26:25, 29:26, 27:29, 28:27
+    };
+
+
+    /** --- 2. GAME STATE --- */
+    const state = {
+        turn: 1,         // 1 (Red) or 2 (Blue)
+        canRoll: true,   // True if player is allowed to roll sticks
+        rolls: [],       // Array of available roll values
+        selectedRollIndex: -1, 
+        tokens: [
+            // -1 means in Base, 99 means completed
+            { id: 0, player: 1, pos: -1 }, { id: 1, player: 1, pos: -1 }, 
+            { id: 2, player: 1, pos: -1 }, { id: 3, player: 1, pos: -1 },
+            { id: 4, player: 2, pos: -1 }, { id: 5, player: 2, pos: -1 }, 
+            { id: 6, player: 2, pos: -1 }, { id: 7, player: 2, pos: -1 }
+        ]
+    };
+
+    // Base coordinates for drawing waiting tokens
+    const baseCoords = {
+        1: [ {x: 550, y: 440}, {x: 550, y: 480}, {x: 550, y: 520}, {x: 550, y: 560} ],
+        2: [ {x: 50, y: 40}, {x: 50, y: 80}, {x: 50, y: 120}, {x: 50, y: 160} ]
+    };
+
+
+    /** --- 3. RENDERING ENGINE --- */
+    const canvas = document.getElementById('board');
+    const ctx = canvas.getContext('2d');
+
+    function render() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Draw Lines
+        ctx.strokeStyle = '#dcdde1';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        // Outer Square
+        ctx.moveTo(nodes[0].x, nodes[0].y);
+        ctx.lineTo(nodes[5].x, nodes[5].y);
+        ctx.lineTo(nodes[10].x, nodes[10].y);
+        ctx.lineTo(nodes[15].x, nodes[15].y);
+        ctx.closePath();
+        // Diagonals
+        ctx.moveTo(nodes[5].x, nodes[5].y);
+        ctx.lineTo(nodes[15].x, nodes[15].y);
+        ctx.moveTo(nodes[10].x, nodes[10].y);
+        ctx.lineTo(nodes[28].x, nodes[28].y);
+        ctx.stroke();
+
+        // Draw Nodes
+        for (let key in nodes) {
+            let n = nodes[key];
+            ctx.beginPath();
+            let isCorner = ['0','5','10','15','22','29'].includes(key);
+            ctx.arc(n.x, n.y, isCorner ? 18 : 12, 0, Math.PI * 2);
+            ctx.fillStyle = isCorner ? '#bdc3c7' : '#ecf0f1';
+            ctx.fill();
+            ctx.strokeStyle = '#95a5a6';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            
+            // Mark Start
+            if (key === '0') {
+                ctx.fillStyle = '#7f8c8d';
+                ctx.font = '10px sans-serif';
+                ctx.fillText("START", n.x - 15, n.y + 30);
+            }
+        }
+
+        // Draw Tokens
+        const groupedTokens = {}; // Group by position to handle piggybacking visualization
+        state.tokens.forEach(t => {
+            if (t.pos === 99) return; // Don't draw exited tokens
+            let posKey = t.pos === -1 ? `base_${t.player}_${t.id}` : t.pos;
+            if(!groupedTokens[posKey]) groupedTokens[posKey] = [];
+            groupedTokens[posKey].push(t);
+        });
+
+        let outP1 = 0, outP2 = 0;
+        state.tokens.forEach(t => { if(t.pos === 99) t.player === 1 ? outP1++ : outP2++; });
+        document.getElementById('p1-out').innerText = outP1;
+        document.getElementById('p2-out').innerText = outP2;
+
+        for (let posKey in groupedTokens) {
+            let tokensOnNode = groupedTokens[posKey];
+            let firstToken = tokensOnNode[0];
+            let coords = firstToken.pos === -1 
+                ? baseCoords[firstToken.player][firstToken.id % 4] 
+                : nodes[firstToken.pos];
+
+            ctx.beginPath();
+            ctx.arc(coords.x, coords.y, 16, 0, Math.PI * 2);
+            ctx.fillStyle = firstToken.player === 1 ? '#e74c3c' : '#3498db';
+            ctx.fill();
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // Number if grouped (Piggybacking)
+            if (tokensOnNode.length > 1) {
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 16px sans-serif';
+                ctx.fillText(tokensOnNode.length, coords.x - 5, coords.y + 5);
+            }
+        }
+    }
+
+
+    /** --- 4. GAME MECHANICS --- */
+    
+    // Calculates where a piece ends up given start node and roll steps
+    function getDestination(startNode, roll) {
+        if (roll === -1) {
+            if (startNode === -1) return -1; // Cannot back-do off board
+            return backMap[startNode];
+        }
+        
+        let curr = startNode;
+        for (let i = 0; i < roll; i++) {
+            if (curr === -1) {
+                curr = 0; // Entering board
+            } else {
+                // If it's the very first step of the move AND we are on a shortcut corner
+                if (i === 0 && shortcutMap[curr] !== undefined) {
+                    curr = shortcutMap[curr];
+                } else {
+                    curr = nextMap[curr];
+                }
+            }
+            if (curr === 99) break;
+        }
+        return curr;
+    }
+
+    // Handles rolling the Yut sticks
+    document.getElementById('btn-roll').addEventListener('click', () => {
+        if (!state.canRoll) return;
+
+        // Visual animation
+        const sticks = document.querySelectorAll('.stick');
+        sticks.forEach(s => s.style.transform = `rotate(${Math.random()*20 - 10}deg) scaleY(0.9)`);
+        
+        setTimeout(() => {
+            let results = [];
+            let flatCount = 0;
+            
+            // Generate rolls (50/50 chance for flat/round)
+            for(let i=0; i<4; i++) {
+                let isFlat = Math.random() > 0.5;
+                results.push(isFlat);
+                if(isFlat) flatCount++;
+                
+                sticks[i].className = 'stick' + (i===0 ? ' marked' : '') + (isFlat ? ' flat' : '');
+                sticks[i].style.transform = 'none';
+            }
+
+            let rollValue;
+            let rollName = "";
+            if (flatCount === 0) { rollValue = 5; rollName = "Mo"; }
+            else if (flatCount === 4) { rollValue = 4; rollName = "Yut"; }
+            else if (flatCount === 3) { rollValue = 3; rollName = "Geol"; }
+            else if (flatCount === 2) { rollValue = 2; rollName = "Gae"; }
+            else if (flatCount === 1) {
+                if (results[0]) { rollValue = -1; rollName = "Back-Do"; } 
+                else { rollValue = 1; rollName = "Do"; }
+            }
+
+            // Apply roll
+            state.rolls.push({ val: rollValue, name: rollName });
+            
+            // Extra turn on Yut or Mo
+            if (rollValue !== 4 && rollValue !== 5) {
+                state.canRoll = false;
+            }
+
+            // Auto-select first roll if none selected
+            if (state.selectedRollIndex === -1) state.selectedRollIndex = 0;
+
+            updateUI();
+        }, 300);
+    });
+
+    // Handle board interaction (moving tokens)
+    canvas.addEventListener('mousedown', (e) => {
+        if (state.rolls.length === 0 || state.selectedRollIndex === -1) return;
+
+        const rect = canvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+
+        // Find which node/base was clicked
+        let clickedPos = null;
+        
+        // Check bases
+        state.tokens.filter(t => t.player === state.turn && t.pos === -1).forEach(t => {
+            let c = baseCoords[t.player][t.id % 4];
+            if (Math.hypot(mx - c.x, my - c.y) < 20) clickedPos = -1;
+        });
+
+        // Check active board nodes
+        state.tokens.filter(t => t.player === state.turn && t.pos !== -1 && t.pos !== 99).forEach(t => {
+            let c = nodes[t.pos];
+            if (Math.hypot(mx - c.x, my - c.y) < 25) clickedPos = t.pos;
+        });
+
+        if (clickedPos !== null) {
+            executeMove(clickedPos);
+        }
+    });
+
+    function executeMove(startPos) {
+        let activeRoll = state.rolls[state.selectedRollIndex].val;
+        let dest = getDestination(startPos, activeRoll);
+
+        // Invalid move check (e.g. Back-Do from base)
+        if (dest === -1 && activeRoll === -1 && startPos === -1) {
+            alert("Cannot use Back-Do to enter the board!");
+            return;
+        }
+
+        // Group Rule (Piggybacking): Move ALL tokens sharing this start position
+        let tokensToMove = state.tokens.filter(t => t.player === state.turn && t.pos === startPos);
+        
+        // If coming from base, only move ONE token at a time
+        if (startPos === -1) tokensToMove = [tokensToMove[0]];
+
+        tokensToMove.forEach(t => t.pos = dest);
+
+        // Check Catch Rule
+        let caughtOpponent = false;
+        if (dest !== 99) { // Can't catch in the 'Out' zone
+            // Physically center nodes 22 and 29 share the same space
+            let equivalentNodes = (dest === 22 || dest === 29) ? [22, 29] : [dest];
+            
+            state.tokens.forEach(t => {
+                if (t.player !== state.turn && equivalentNodes.includes(t.pos)) {
+                    t.pos = -1; // Send back to base
+                    caughtOpponent = true;
+                }
+            });
+        }
+
+        // Consume roll
+        state.rolls.splice(state.selectedRollIndex, 1);
+        state.selectedRollIndex = state.rolls.length > 0 ? 0 : -1;
+
+        if (caughtOpponent) {
+            state.canRoll = true; // Award extra roll!
+        }
+
+        checkWinCondition();
+        checkTurnEnd();
+        updateUI();
+    }
+
+    function checkTurnEnd() {
+        // Automatically check if player is completely stuck (only back-do left but all in base)
+        let onlyInvalidBackdo = state.rolls.length > 0 && state.rolls.every(r => r.val === -1) 
+            && state.tokens.filter(t => t.player === state.turn).every(t => t.pos === -1 || t.pos === 99);
+
+        if (onlyInvalidBackdo) {
+            state.rolls = []; // Discard unusable rolls
+        }
+
+        // End turn if no rolls left and no extra rolls permitted
+        if (state.rolls.length === 0 && !state.canRoll) {
+            state.turn = state.turn === 1 ? 2 : 1;
+            state.canRoll = true;
+        }
+    }
+
+    function checkWinCondition() {
+        let p1Win = state.tokens.filter(t => t.player === 1 && t.pos === 99).length === 4;
+        let p2Win = state.tokens.filter(t => t.player === 2 && t.pos === 99).length === 4;
+        
+        if (p1Win || p2Win) {
+            render();
+            setTimeout(() => {
+                alert(`Player ${p1Win ? 1 : 2} Wins the Game!`);
+                location.reload();
+            }, 100);
+        }
+    }
+
+    function updateUI() {
+        // Roll Button
+        document.getElementById('btn-roll').disabled = !state.canRoll;
+
+        // Turn Title
+        const title = document.getElementById('turn-title');
+        title.innerText = `Player ${state.turn}'s Turn`;
+        title.className = state.turn === 1 ? 'p1-turn' : 'p2-turn';
+
+        // Rolls Pool
+        const pool = document.getElementById('rolls-pool');
+        pool.innerHTML = '';
+        state.rolls.forEach((r, i) => {
+            let el = document.createElement('div');
+            el.className = 'roll-badge' + (i === state.selectedRollIndex ? ' selected' : '');
+            el.innerText = `${r.name} (${r.val > 0 ? '+'+r.val : r.val})`;
+            el.onclick = () => {
+                state.selectedRollIndex = i;
+                updateUI();
+            };
+            pool.appendChild(el);
+        });
+
+        render();
+    }
+
+    // Initial render
+    updateUI();
+
+</script>
+</body>
+</html>
